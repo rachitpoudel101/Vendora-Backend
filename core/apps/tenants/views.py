@@ -2,8 +2,8 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from .models import Tenant
-from .serializers import TenantSerializer
+from .models import Tenant, TenantFeature
+from .serializers import TenantSerializer, TenantFeatureSerializer
 
 
 class TenantViewSet(viewsets.ModelViewSet):
@@ -75,3 +75,86 @@ class TenantViewSet(viewsets.ModelViewSet):
             serializer = self.get_serializer(request.tenant)
             return Response(serializer.data)
         return Response({"detail": "No tenant found"}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=True, methods=["get"])
+    def features(self, request, id=None):
+        """Get all features for a tenant"""
+        tenant = self.get_object()
+        features = tenant.features.all()
+        serializer = TenantFeatureSerializer(features, many=True)
+        return Response(serializer.data)
+
+    @action(detail=True, methods=["post"])
+    def activate_feature(self, request, id=None):
+        """Activate a feature for a tenant"""
+        is_super = request.user.is_superuser or getattr(request.user, "is_super", False)
+        if not is_super:
+            return Response(
+                {"error": "Only superadmin can manage features"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        tenant = self.get_object()
+        feature_name = request.data.get("feature_name")
+
+        if not feature_name:
+            return Response(
+                {"error": "feature_name is required"}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        feature = tenant.activate_feature(feature_name)
+        serializer = TenantFeatureSerializer(feature)
+        return Response(serializer.data)
+
+    @action(detail=True, methods=["post"])
+    def deactivate_feature(self, request, id=None):
+        """Deactivate a feature for a tenant"""
+        is_super = request.user.is_superuser or getattr(request.user, "is_super", False)
+        if not is_super:
+            return Response(
+                {"error": "Only superadmin can manage features"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        tenant = self.get_object()
+        feature_name = request.data.get("feature_name")
+
+        if not feature_name:
+            return Response(
+                {"error": "feature_name is required"}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        feature = tenant.deactivate_feature(feature_name)
+        if feature:
+            serializer = TenantFeatureSerializer(feature)
+            return Response(serializer.data)
+        return Response(
+            {"error": "Feature not found"}, status=status.HTTP_404_NOT_FOUND
+        )
+
+    @action(detail=True, methods=["post"])
+    def bulk_manage_features(self, request, id=None):
+        """Activate or deactivate multiple features at once"""
+        is_super = request.user.is_superuser or getattr(request.user, "is_super", False)
+        if not is_super:
+            return Response(
+                {"error": "Only superadmin can manage features"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        tenant = self.get_object()
+        features_to_activate = request.data.get("activate", [])
+        features_to_deactivate = request.data.get("deactivate", [])
+
+        results = {"activated": [], "deactivated": []}
+
+        for feature_name in features_to_activate:
+            feature = tenant.activate_feature(feature_name)
+            results["activated"].append(TenantFeatureSerializer(feature).data)
+
+        for feature_name in features_to_deactivate:
+            feature = tenant.deactivate_feature(feature_name)
+            if feature:
+                results["deactivated"].append(TenantFeatureSerializer(feature).data)
+
+        return Response(results)
